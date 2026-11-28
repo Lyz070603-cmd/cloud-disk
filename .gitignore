@@ -1,68 +1,93 @@
-# Prerequisites
-*.d
+# ===== 操作系统/临时文件 =====
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.swo
+*.tmp
+*.temp
 
-# Compiled Object files
-*.slo
-*.lo
+# ===== 编辑器/IDE =====
+.idea/
+*.iml
+.vscode/
+*.code-workspace
+
+# ===== 环境变量/密钥 =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.txt
+secrets/
+secret/
+
+# ===== 日志/缓存/临时目录 =====
+*.log
+logs/
+tmp/
+temp/
+cache/
+.cache/
+*.pid
+*.pid.lock
+*.seed
+*.stackdump
+
+# ===== 依赖目录 =====
+node_modules/
+bower_components/
+vendor/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+
+# ===== 构建产物/覆盖率 =====
+dist/
+build/
+out/
+target/
+bin/
+obj/
+coverage/
+.nyc_output/
+htmlcov/
+*.class
+*.out
 *.o
 *.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Linker files
-*.ilk
-
-# Debugger Files
-*.pdb
-
-# Compiled Dynamic libraries
 *.so
-*.dylib
 *.dll
-*.so.*
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
 *.exe
-*.out
-*.app
+*.pyc
+*.pyo
 
-# Build directories
-[Bb]uild/
-[Bb]uild-*/
-cmake-build-*/
-
-# CMake generated files
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
-install_manifest.txt
-compile_commands.json
-
-# Temporary files
-*.tmp
-*.log
-*.bak
-*.swp
-
-# vcpkg
-vcpkg_installed/
-
-# debug information files
-*.dwo
-
-# test output & cache
-Testing/
+# ===== 测试/工具缓存 =====
+.coverage
+.coverage.*
+.pytest_cache/
 .cache/
+.eslintcache
+.parcel-cache/
+.next/
+.nuxt/
+.svelte-kit/
+
+# ===== 数据库/本地数据 =====
+*.sqlite
+*.sqlite3
+*.db
