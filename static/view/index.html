@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上传文件 · Cloudisk 云盘</title>
+<link rel="stylesheet" href="/file/upload_files/cloudisk.css">
+</head>
+<body class="app-page has-blobs">
+<div class="toast-wrap" id="toastWrap"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M7.5 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18.4 9.6a4.2 4.2 0 0 1-.9 8.9H7.5Z" fill="#4f46e5"/>
+        <path d="M12 12.2v5.2M12 17.4l-2.1-2.1M12 17.4l2.1-2.1" stroke="#fff"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Cloudisk</span>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="user-chip">
+      <span class="avatar" id="avatar">U</span>
+      <span>
+        <span class="who" id="who">—</span><br>
+        <span class="when" id="when">上传文件</span>
+      </span>
+    </div>
+    <button class="btn ghost sm" id="backBtn">返回文件列表</button>
+  </div>
+</header>
+
+<main class="container">
+  <div class="page-head">
+    <div>
+      <h1>上传文件</h1>
+      <p>把文件拖到这里，或者点击选择。上传后会记录文件名、大小和 SHA1。</p>
+    </div>
+  </div>
+
+  <section class="card upload-card">
+    <div class="card-head">
+      <h2>选择要上传的文件</h2>
+      <span class="spacer"></span>
+      <span class="hash" id="limitHint">单次上传一个文件</span>
+    </div>
+
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="选择或拖入文件">
+      <div class="ico">
+        <svg viewBox="0 0 24 24" fill="none" width="28" height="28" aria-hidden="true">
+          <path d="M12 15.5V5.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+          <path d="M8.2 9.2 12 5.4l3.8 3.8" stroke="currentColor" stroke-width="1.9"
+                stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M5.5 15.5v2.2a1.3 1.3 0 0 0 1.3 1.3h10.4a1.3 1.3 0 0 0 1.3-1.3v-2.2"
+                stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <h3>拖拽文件到此处</h3>
+      <p>或 <span class="pick">点击选择文件</span>，上传前可以取消</p>
+      <input type="file" id="fileInput" class="hidden">
+    </div>
+
+    <div class="file-picked hidden" id="pickedRow">
+      <span class="fico" id="pickedIcon"></span>
+      <span class="meta">
+        <span class="n" id="pickedName">—</span>
+        <span class="s" id="pickedSize">—</span>
+      </span>
+      <button class="x" id="removeBtn" title="移除已选文件" aria-label="移除已选文件">×</button>
+    </div>
+
+    <div class="progress-wrap hidden" id="progressWrap">
+      <div class="progress-head">
+        <span id="progressLabel">上传中…</span>
+        <span id="progressPercent">0%</span>
+      </div>
+      <div class="progress"><div class="bar" id="progressBar"></div></div>
+    </div>
+
+    <div class="result hidden" id="resultBox"></div>
+
+    <div class="upload-actions">
+      <button class="btn" id="uploadBtn" disabled>开始上传</button>
+      <button class="btn ghost" id="homeBtn">返回文件列表</button>
+    </div>
+  </section>
+</main>
+
+<script src="/file/upload_files/cloudisk.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  if (!CD.requireAuth()) { return; }
+
+  var MAX_WARN = 200 * 1024 * 1024; // 超过 200MB 给个提示（服务端一次性读进内存）
+
+  var state = { file: null, uploading: false };
+
+  function byId(id) { return document.getElementById(id); }
+
+  function setUser() {
+    var name = localStorage.getItem("username") || "未登录";
+    byId("who").textContent = name;
+    byId("who").title = name;
+    byId("avatar").textContent = name.trim().charAt(0).toUpperCase() || "?";
+  }
+
+  function showResult(type, message) {
+    var box = byId("resultBox");
+    box.className = "result " + type;
+    box.textContent = message;
+    box.classList.remove("hidden");
+  }
+
+  function hideResult() {
+    byId("resultBox").classList.add("hidden");
+  }
+
+  function setProgress(percent) {
+    var p = Math.max(0, Math.min(100, Math.round(percent)));
+    byId("progressBar").style.width = p + "%";
+    byId("progressPercent").textContent = p + "%";
+  }
+
+  function pickedDisplay(file) {
+    byId("pickedIcon").innerHTML = CD.icons.file;
+    byId("pickedName").textContent = file.name;
+    byId("pickedName").title = file.name;
+    byId("pickedSize").textContent = CD.formatBytes(file.size) +
+      (file.size > MAX_WARN ? "（文件较大，可能上传失败或很慢）" : "");
+    byId("pickedRow").classList.remove("hidden");
+    byId("dropzone").classList.add("hidden");
+    byId("uploadBtn").disabled = false;
+    hideResult();
+  }
+
+  function pickFile(file) {
+    if (!file) { return; }
+    if (state.uploading) { CD.toast("正在上传，请稍候", "info"); return; }
+    state.file = file;
+    pickedDisplay(file);
+    if (file.size > MAX_WARN) {
+      CD.toast("文件超过 200MB，服务端可能需要较长时间", "info");
+    }
+  }
+
+  function clearFile() {
+    if (state.uploading) { return; }
+    state.file = null;
+    byId("fileInput").value = "";
+    byId("pickedRow").classList.add("hidden");
+    byId("dropzone").classList.remove("hidden");
+    byId("uploadBtn").disabled = true;
+    byId("progressWrap").classList.add("hidden");
+    setProgress(0);
+    hideResult();
+  }
+
+  function setUploading(on) {
+    state.uploading = on;
+    byId("uploadBtn").disabled = on || !state.file;
+    byId("uploadBtn").textContent = on ? "上传中…" : "开始上传";
+    byId("removeBtn").disabled = on;
+  }
+
+  /* ---------- 选择 / 拖拽 ---------- */
+  var dropzone = byId("dropzone");
+  var fileInput = byId("fileInput");
+  var dragDepth = 0;
+
+  dropzone.addEventListener("click", function () { fileInput.click(); });
+  dropzone.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      fileInput.click();
+    }
+  });
+
+  fileInput.addEventListener("change", function () {
+    if (fileInput.files && fileInput.files[0]) { pickFile(fileInput.files[0]); }
+  });
+
+  ["dragenter", "dragover"].forEach(function (type) {
+    dropzone.addEventListener(type, function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepth++;
+      dropzone.classList.add("dragover");
+    });
+  });
+
+  ["dragleave", "dragend"].forEach(function (type) {
+    dropzone.addEventListener(type, function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) { dropzone.classList.remove("dragover"); }
+    });
+  });
+
+  dropzone.addEventListener("drop", function (event) {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth = 0;
+    dropzone.classList.remove("dragover");
+    if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0]) {
+      pickFile(event.dataTransfer.files[0]);
+    }
+  });
+
+  // 防止拖到页面其它地方时浏览器直接打开文件
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+  byId("removeBtn").addEventListener("click", clearFile);
+
+  /* ---------- 上传 ---------- */
+  function upload() {
+    if (state.uploading || !state.file) { return; }
+    var file = state.file;
+    var form = new FormData();
+    form.append("file", file, file.name);
+
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "/file/upload?" + CD.queryParams(), true);
+
+    setUploading(true);
+    hideResult();
+    byId("progressWrap").classList.remove("hidden");
+    byId("progressLabel").textContent = "上传中：" + file.name;
+    setProgress(0);
+
+    xhr.upload.onprogress = function (event) {
+      if (event.lengthComputable) { setProgress((event.loaded / event.total) * 100); }
+    };
+
+    xhr.onload = function () {
+      setUploading(false);
+      var text = String(xhr.responseText || "").trim();
+
+      // 成功时服务端返回 "upload Success"
+      if (text === "upload Success") {
+        setProgress(100);
+        byId("progressLabel").textContent = "上传完成";
+        showResult("ok", "上传成功：" + file.name + "（" + CD.formatBytes(file.size) + "）");
+        CD.toast("上传成功", "ok");
+        // 允许继续传下一个：恢复选择区，保留成功提示与进度条
+        state.file = null;
+        byId("fileInput").value = "";
+        byId("pickedRow").classList.add("hidden");
+        byId("dropzone").classList.remove("hidden");
+        byId("uploadBtn").disabled = true;
+        return;
+      }
+
+      var message = text || ("HTTP " + xhr.status);
+      showResult("err", "上传失败：" + CD.humanError(message));
+      CD.toast(CD.humanError(message), "err");
+      byId("uploadBtn").disabled = false;
+    };
+
+    xhr.onerror = function () {
+      setUploading(false);
+      showResult("err", "上传失败：网络异常，无法连接服务端");
+      CD.toast("网络异常，上传失败", "err");
+      byId("uploadBtn").disabled = false;
+    };
+
+    xhr.ontimeout = xhr.onerror;
+    xhr.send(form);
+  }
+
+  byId("uploadBtn").addEventListener("click", upload);
+  byId("homeBtn").addEventListener("click", function () {
+    window.location.href = CD.HOME;
+  });
+  byId("backBtn").addEventListener("click", function () {
+    window.location.href = CD.HOME;
+  });
+
+  setUser();
+})();
+</script>
+</body>
+</html>

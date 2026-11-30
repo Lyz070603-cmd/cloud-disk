@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的文件 · Cloudisk 云盘</title>
+<link rel="stylesheet" href="/file/upload_files/cloudisk.css">
+</head>
+<body class="app-page has-blobs">
+<div class="toast-wrap" id="toastWrap"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M7.5 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18.4 9.6a4.2 4.2 0 0 1-.9 8.9H7.5Z" fill="#4f46e5"/>
+        <path d="M12 12.2v5.2M12 17.4l-2.1-2.1M12 17.4l2.1-2.1" stroke="#fff"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Cloudisk</span>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="user-chip">
+      <span class="avatar" id="avatar">U</span>
+      <span>
+        <span class="who" id="who">加载中…</span><br>
+        <span class="when" id="when">—</span>
+      </span>
+    </div>
+    <button class="btn ghost sm" id="logoutBtn" title="退出登录">
+      <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true">
+        <path d="M14.5 5H6.8A1.3 1.3 0 0 0 5.5 6.3v11.4A1.3 1.3 0 0 0 6.8 19h7.7"
+              stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M13.5 12h6.5m0 0-2.6-2.6M20 12l-2.6 2.6"
+              stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      退出
+    </button>
+  </div>
+</header>
+
+<main class="container">
+  <div class="banner err hidden" id="errBanner"></div>
+
+  <div class="page-head">
+    <div>
+      <h1>我的文件</h1>
+      <p>在这里查看、下载你上传的文件。</p>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      <button class="btn ghost" id="refreshBtn">
+        <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true">
+          <path d="M19 12a7 7 0 1 1-2.05-4.95" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M19.2 4.6v4.2H15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        刷新
+      </button>
+      <button class="btn" id="uploadBtn">
+        <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true">
+          <path d="M12 15.5V5.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M8.2 9.2 12 5.4l3.8 3.8" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M5.5 15.5v2.2a1.3 1.3 0 0 0 1.3 1.3h10.4a1.3 1.3 0 0 0 1.3-1.3v-2.2"
+                stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        上传文件
+      </button>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="k">文件数量</div>
+      <div class="v" id="statCount">—</div>
+    </div>
+    <div class="stat">
+      <div class="k">总大小</div>
+      <div class="v" id="statSize">—</div>
+    </div>
+    <div class="stat">
+      <div class="k">最近上传</div>
+      <div class="v" id="statLatest" style="font-size:16px;">—</div>
+    </div>
+  </div>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>文件列表</h2>
+      <span class="spacer"></span>
+      <span class="hash" id="listHint"></span>
+    </div>
+
+    <div class="empty" id="loadingRow">
+      <span class="spinner dark" style="display:inline-block;vertical-align:-2px;margin-right:8px;"></span>
+      正在加载文件列表…
+    </div>
+
+    <div class="table-wrap hidden" id="tableWrap">
+      <table class="files">
+        <thead>
+          <tr>
+            <th>文件名</th>
+            <th>SHA1</th>
+            <th>大小</th>
+            <th>上传时间</th>
+            <th>最后修改</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="fileBody"></tbody>
+      </table>
+    </div>
+
+    <div class="empty hidden" id="emptyState">
+      <div class="ico">
+        <svg viewBox="0 0 24 24" fill="none" width="26" height="26" aria-hidden="true">
+          <path d="M4.5 7.2c0-.9.7-1.6 1.6-1.6h3.4l1.6 1.8h6.8c.9 0 1.6.7 1.6 1.6v7.4c0 .9-.7 1.6-1.6 1.6H6.1c-.9 0-1.6-.7-1.6-1.6V7.2Z"
+                stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h3>还没有文件</h3>
+      <p>上传第一个文件，开始使用你的云盘。</p>
+      <button class="btn" id="emptyUploadBtn">上传文件</button>
+    </div>
+  </section>
+</main>
+
+<script src="/file/upload_files/cloudisk.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  if (!CD.requireAuth()) { return; }
+
+  var state = { files: [] };
+
+  function byId(id) { return document.getElementById(id); }
+
+  function initials(name) {
+    var s = String(name || "?").trim();
+    return s ? s.charAt(0).toUpperCase() : "?";
+  }
+
+  function showBanner(message) {
+    var el = byId("errBanner");
+    el.textContent = message;
+    el.classList.remove("hidden");
+  }
+
+  function setUser(name, signupAt) {
+    byId("who").textContent = name || "未登录";
+    byId("who").title = name || "";
+    byId("when").textContent = signupAt ? ("注册于 " + CD.formatDate(signupAt)) : "—";
+    byId("avatar").textContent = initials(name);
+  }
+
+  function loadUser() {
+    setUser(localStorage.getItem("username"), "");
+    return CD.fetchText("/user/info?" + CD.queryParams()).then(function (text) {
+      if (CD.isJsonObject(text)) {
+        try {
+          var data = JSON.parse(text);
+          if (data && data.data) { setUser(data.data.Username, data.data.SignupAt); }
+        } catch (e) { /* 忽略解析错误，保留本地用户名 */ }
+      } else {
+        showBanner("无法获取用户信息：" + CD.humanError(text) + "（不影响已加载的文件列表）");
+      }
+    }).catch(function () {
+      showBanner("网络异常，无法获取用户信息");
+    });
+  }
+
+  function renderFiles(files) {
+    var body = byId("fileBody");
+    body.textContent = "";
+
+    if (!files.length) {
+      byId("tableWrap").classList.add("hidden");
+      byId("emptyState").classList.remove("hidden");
+      byId("listHint").textContent = "";
+      byId("statCount").textContent = "0";
+      byId("statSize").textContent = "0 B";
+      byId("statLatest").textContent = "—";
+      return;
+    }
+
+    byId("tableWrap").classList.remove("hidden");
+    byId("emptyState").classList.add("hidden");
+
+    var totalSize = 0;
+    var latest = "";
+
+    files.forEach(function (file) {
+      var tr = document.createElement("tr");
+
+      // 文件名
+      var tdName = document.createElement("td");
+      var nameWrap = document.createElement("div");
+      nameWrap.className = "fname";
+      var ico = document.createElement("span");
+      ico.className = "fico";
+      ico.innerHTML = CD.icons.file;
+      var nameSpan = document.createElement("span");
+      nameSpan.className = "name";
+      nameSpan.textContent = file.FileName || "(未命名)";
+      nameSpan.title = file.FileName || "";
+      nameWrap.appendChild(ico);
+      nameWrap.appendChild(nameSpan);
+      tdName.appendChild(nameWrap);
+      tr.appendChild(tdName);
+
+      // SHA1
+      var tdHash = document.createElement("td");
+      tdHash.className = "hash";
+      tdHash.dataset.label = "SHA1";
+      tdHash.textContent = CD.shortHash(file.FileHash, 12);
+      tdHash.title = file.FileHash || "";
+      tr.appendChild(tdHash);
+
+      // 大小
+      var size = Number(file.FileSize) || 0;
+      totalSize += size;
+      var tdSize = document.createElement("td");
+      tdSize.dataset.label = "大小";
+      tdSize.textContent = CD.formatBytes(size);
+      tr.appendChild(tdSize);
+
+      // 上传时间
+      var tdUpload = document.createElement("td");
+      tdUpload.dataset.label = "上传";
+      tdUpload.textContent = CD.formatDate(file.UploadAt);
+      tr.appendChild(tdUpload);
+
+      // 最后修改
+      var tdUpdate = document.createElement("td");
+      tdUpdate.dataset.label = "修改";
+      tdUpdate.textContent = CD.formatDate(file.LastUpdated);
+      tr.appendChild(tdUpdate);
+
+      // 操作
+      var tdAction = document.createElement("td");
+      var btn = document.createElement("button");
+      btn.className = "btn ghost sm";
+      btn.innerHTML = CD.icons.download + " 下载";
+      btn.addEventListener("click", function () { download(file, btn); });
+      tdAction.appendChild(btn);
+      tr.appendChild(tdAction);
+
+      body.appendChild(tr);
+
+      var uploadAt = String(file.UploadAt || "");
+      if (uploadAt && uploadAt > latest) { latest = uploadAt; }
+    });
+
+    byId("statCount").textContent = String(files.length);
+    byId("statSize").textContent = CD.formatBytes(totalSize);
+    byId("statLatest").textContent = latest ? CD.formatDate(latest).slice(0, 10) : "—";
+    byId("listHint").textContent = files.length >= 15 ? "最多显示 15 条" : "";
+  }
+
+  function loadFiles() {
+    byId("loadingRow").classList.remove("hidden");
+    byId("tableWrap").classList.add("hidden");
+    byId("emptyState").classList.add("hidden");
+
+    return CD.postForm("/file/query?" + CD.queryParams(), { limit: 15 }).then(function (text) {
+      byId("loadingRow").classList.add("hidden");
+
+      if (!CD.isJsonArray(text)) {
+        state.files = [];
+        renderFiles(state.files);
+        showBanner("获取文件列表失败：" + CD.humanError(text));
+        return;
+      }
+
+      var data = [];
+      try { data = JSON.parse(text) || []; } catch (e) { data = []; }
+      state.files = data;
+      renderFiles(state.files);
+    }).catch(function () {
+      byId("loadingRow").classList.add("hidden");
+      renderFiles([]);
+      showBanner("网络异常，无法获取文件列表");
+    });
+  }
+
+  function download(file, btn) {
+    var original = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "获取链接…";
+
+    CD.fetchText("/file/downloadurl?filename=" + encodeURIComponent(file.FileName || ""))
+      .then(function (text) {
+        var url = String(text || "").trim();
+        if (/^https?:\/\//i.test(url)) {
+          window.open(url, "_blank");
+          CD.toast("已打开下载链接", "ok");
+        } else {
+          CD.toast(CD.humanError(url), "err");
+        }
+      })
+      .catch(function () {
+        CD.toast("网络异常，无法获取下载链接", "err");
+      })
+      .then(function () {
+        btn.disabled = false;
+        btn.innerHTML = original;
+      });
+  }
+
+  function refresh(silent) {
+    var btn = byId("refreshBtn");
+    btn.disabled = true;
+    byId("errBanner").classList.add("hidden");
+
+    Promise.all([loadUser(), loadFiles()]).then(function () {
+      btn.disabled = false;
+      if (!silent) { CD.toast("列表已刷新", "info"); }
+    });
+  }
+
+  byId("refreshBtn").addEventListener("click", function () { refresh(false); });
+  byId("logoutBtn").addEventListener("click", CD.logout);
+  byId("uploadBtn").addEventListener("click", function () {
+    window.location.href = "/file/upload?" + CD.queryParams();
+  });
+  byId("emptyUploadBtn").addEventListener("click", function () {
+    window.location.href = "/file/upload?" + CD.queryParams();
+  });
+
+  refresh(true);
+})();
+</script>
+</body>
+</html>

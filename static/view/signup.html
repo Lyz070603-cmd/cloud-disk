@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注册 · Cloudisk 云盘</title>
+<link rel="stylesheet" href="/file/upload_files/cloudisk.css">
+</head>
+<body class="auth-page has-blobs">
+<div class="toast-wrap" id="toastWrap"></div>
+
+<div class="auth-shell">
+  <aside class="brand-pane">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M7.5 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18.4 9.6a4.2 4.2 0 0 1-.9 8.9H7.5Z" fill="rgba(255,255,255,.9)"/>
+        <path d="M12 12.2v5.2M12 17.4l-2.1-2.1M12 17.4l2.1-2.1" stroke="#4f46e5"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Cloudisk</span>
+    </div>
+    <h1>三秒创建账号，<br>开始你的云端空间。</h1>
+    <p>不需要邮箱、不需要验证，填个用户名和密码就能用。所有文件都留在你自己的机器上。</p>
+    <ul class="features">
+      <li><span class="dot">✓</span>注册后自动回到登录页</li>
+      <li><span class="dot">✓</span>用户名唯一，重复会提示</li>
+      <li><span class="dot">✓</span>密码加盐哈希后入库</li>
+    </ul>
+  </aside>
+
+  <main class="form-pane">
+    <h2>创建账号</h2>
+    <p class="sub">只需用户名和密码即可开始</p>
+
+    <form id="signupForm" novalidate>
+      <label class="field">
+        <span class="label">用户名</span>
+        <span class="control">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="8.2" r="3.4" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M5 19.2c.9-3.1 3.6-4.8 7-4.8s6.1 1.7 7 4.8"
+                  stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <input id="username" name="username" type="text" autocomplete="username"
+                 placeholder="给自己取个用户名" maxlength="64" required>
+        </span>
+        <em class="err" id="err-username"></em>
+      </label>
+
+      <label class="field">
+        <span class="label">密码</span>
+        <span class="control">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="5" y="10.5" width="14" height="9" rx="2.2" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5"
+                  stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="12" cy="15" r="1.3" fill="currentColor"/>
+          </svg>
+          <input id="password" name="password" type="password" autocomplete="new-password"
+                 placeholder="设置密码" maxlength="128" required>
+          <button type="button" class="toggle" id="togglePwd" title="显示/隐藏密码" aria-label="显示/隐藏密码">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M2.8 12S6.4 6.2 12 6.2 21.2 12 21.2 12 17.6 17.8 12 17.8 2.8 12 2.8 12Z"
+                    stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+              <circle cx="12" cy="12" r="2.9" stroke="currentColor" stroke-width="1.7"/>
+            </svg>
+          </button>
+        </span>
+        <em class="err" id="err-password"></em>
+      </label>
+
+      <label class="field">
+        <span class="label">确认密码</span>
+        <span class="control">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M5 12.4 9.6 17 19 7.4" stroke="currentColor" stroke-width="1.9"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <input id="password2" name="password2" type="password" autocomplete="new-password"
+                 placeholder="再输一次密码" maxlength="128" required>
+        </span>
+        <em class="err" id="err-password2"></em>
+      </label>
+
+      <button class="btn block" id="submitBtn" type="submit">
+        <span id="btnText">注册</span>
+        <span class="spinner hidden" id="spinner"></span>
+      </button>
+    </form>
+
+    <p class="hint">已经有账号了？<a href="/static/view/signin.html">去登录</a></p>
+  </main>
+</div>
+
+<script src="/file/upload_files/cloudisk.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var form = document.getElementById("signupForm");
+  var btn = document.getElementById("submitBtn");
+  var btnText = document.getElementById("btnText");
+  var spinner = document.getElementById("spinner");
+  var usernameInput = document.getElementById("username");
+  var passwordInput = document.getElementById("password");
+  var password2Input = document.getElementById("password2");
+  var toggleBtn = document.getElementById("togglePwd");
+  var loading = false;
+
+  function setError(field, message) {
+    document.getElementById("err-" + field).textContent = message || "";
+  }
+
+  function setLoading(on) {
+    loading = on;
+    btn.disabled = on;
+    btnText.classList.toggle("hidden", on);
+    spinner.classList.toggle("hidden", !on);
+  }
+
+  toggleBtn.addEventListener("click", function () {
+    var show = passwordInput.type === "password";
+    passwordInput.type = show ? "text" : "password";
+    toggleBtn.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+  });
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (loading) { return; }
+
+    var username = usernameInput.value.trim();
+    var password = passwordInput.value;
+    var password2 = password2Input.value;
+
+    setError("username", "");
+    setError("password", "");
+    setError("password2", "");
+
+    if (!username) { setError("username", "请输入用户名"); usernameInput.focus(); return; }
+    if (username.length > 64) { setError("username", "用户名最多 64 个字符"); return; }
+    if (!password) { setError("password", "请输入密码"); passwordInput.focus(); return; }
+    if (password !== password2) { setError("password2", "两次输入的密码不一致"); password2Input.focus(); return; }
+
+    setLoading(true);
+    CD.postForm("/user/signup", { username: username, password: password }).then(function (text) {
+      var body = (text || "").trim();
+      if (body === "SUCCESS") {
+        CD.toast("注册成功，正在跳转登录页…", "ok");
+        localStorage.setItem("lastUsername", username);
+        setTimeout(function () {
+          window.location.href = CD.SIGN_IN;
+        }, 900);
+        return;
+      }
+      setLoading(false);
+      CD.toast(CD.humanError(body), "err");
+    }).catch(function () {
+      setLoading(false);
+      CD.toast("网络异常，无法连接服务端", "err");
+    });
+  });
+})();
+</script>
+</body>
+</html>

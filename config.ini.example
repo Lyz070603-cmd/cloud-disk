@@ -1,0 +1,18 @@
+# ================= 云盘服务端配置(示例) =================
+# 复制成 config.ini 后按自己的环境修改；config.ini 已被 .gitignore 忽略，不会提交。
+# 语法: key = value    (# 或 ; 开头的整行是注释)
+
+# 服务监听端口
+server_port = 1234
+
+# MySQL 连接串，格式: mysql://用户名:密码@主机[:端口]
+mysql_url = mysql://root:请改成你的密码@localhost
+
+# 密码加密盐(注册/登录都用它；改掉后已注册用户将无法登录)
+password_salt = 请改成你自己的一串随机字符
+
+# 上传文件落盘目录(相对启动目录，也可以用绝对路径)
+upload_dir = tmp
+
+# 下载服务器地址(nginx 那台)，不要以 / 结尾
+download_base_url = http://127.0.0.1:8080
