@@ -99,11 +99,25 @@ window.CD = (function () {
       "Login Failed": "用户名或密码错误",
       "Signup Failed": "注册失败：用户名可能已存在",
       "Upload Failed": "上传失败",
+      "Not Login": "登录已过期，请重新登录",
       "error": "服务器处理出错（请检查数据库是否已连接）",
       "download_base_url 未配置": "服务端未配置下载服务器地址"
     };
     if (!t) { return "服务器没有返回内容，请查看服务端日志"; }
     return map[t] || t;
+  }
+
+  /* ---------- 登录态失效 ---------- */
+  // 后端返回 "Not Login" 说明 token 过期/失效（HTTP 401）
+  function isNotLogin(text) {
+    return String(text || "").trim() === "Not Login";
+  }
+
+  // 清理本地登录态并回到登录页
+  function onAuthLost() {
+    localStorage.removeItem("token");
+    localStorage.removeItem("username");
+    window.location.replace(SIGN_IN);
   }
 
   /* ---------- 展示格式化 ---------- */
@@ -154,6 +168,8 @@ window.CD = (function () {
     postForm: postForm,
     isJsonObject: isJsonObject,
     isJsonArray: isJsonArray,
+    isNotLogin: isNotLogin,
+    onAuthLost: onAuthLost,
     humanError: humanError,
     formatBytes: formatBytes,
     formatDate: formatDate,

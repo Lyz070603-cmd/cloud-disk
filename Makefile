@@ -5,7 +5,7 @@ OBJS:=$(patsubst %.cc, %.o, $(SRCS))
 SERVER:= CloudiskServer
 
 # 目标 : 依赖
-$(SERVER): main.o CloudiskServer.o Token.o Hash.o Config.o
+$(SERVER): main.o CloudiskServer.o Token.o Hash.o Config.o Cache.o
 	g++ $^ -o $@ $(LIBS) $(addprefix -I, $(INCLUDES)) -g
 
 %.o:%.cc

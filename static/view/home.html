@@ -159,6 +159,8 @@
   function loadUser() {
     setUser(localStorage.getItem("username"), "");
     return CD.fetchText("/user/info?" + CD.queryParams()).then(function (text) {
+      // token 过期/失效：直接回登录页
+      if (CD.isNotLogin(text)) { CD.onAuthLost(); return; }
       if (CD.isJsonObject(text)) {
         try {
           var data = JSON.parse(text);
@@ -267,6 +269,9 @@
 
     return CD.postForm("/file/query?" + CD.queryParams(), { limit: 15 }).then(function (text) {
       byId("loadingRow").classList.add("hidden");
+
+      // token 过期/失效：直接回登录页
+      if (CD.isNotLogin(text)) { CD.onAuthLost(); return; }
 
       if (!CD.isJsonArray(text)) {
         state.files = [];

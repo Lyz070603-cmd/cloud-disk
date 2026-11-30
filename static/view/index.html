@@ -242,6 +242,14 @@
       setUploading(false);
       var text = String(xhr.responseText || "").trim();
 
+      // token 过期/失效：提示后回登录页
+      if (CD.isNotLogin(text)) {
+        showResult("err", "登录已过期，请重新登录");
+        CD.toast("登录已过期，请重新登录", "err");
+        setTimeout(CD.onAuthLost, 800);
+        return;
+      }
+
       // 成功时服务端返回 "upload Success"
       if (text === "upload Success") {
         setProgress(100);

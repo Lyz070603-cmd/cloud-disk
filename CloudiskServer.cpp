@@ -1,5 +1,6 @@
 #include "CloudiskServer.h"
 #include "Config.h"
+#include "Cache.h"
 #include "Token.h"
 #include "Hash.h"
 #include "unixHeader.h"
@@ -10,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <iostream>
+#include <ctime>
 
 using namespace wfrest;
 using std::string;
@@ -37,6 +39,87 @@ void CloudiskServer::loadModules()
     loadFileQueryModule();
     loadFileUploadModule();
     loadFileDownloadModule();
+}
+
+// 从 token 末尾 14 位(genToken 生成的时间戳)解析出签发时间。
+// 用于 Redis 缓存未命中/被清空时，依然能判断 token 是否已超过有效期，
+// 避免“缓存过期后又回源 MySQL 把 token 重新救活”导致会话永不过期。
+static time_t tokenIssueTime(const string &token)
+{
+    if(token.size() < 14) {
+        return 0;
+    }
+    string ts = token.substr(token.size() - 14);
+    struct tm tmValue = {};
+    if(strptime(ts.c_str(), "%Y%m%d%H%M%S", &tmValue) == nullptr) {
+        return 0;
+    }
+    return mktime(&tmValue);   // genToken 用的是 localtime，这里保持一致
+}
+
+// 登录态校验：先查 Redis，未命中再回查 MySQL 并回填 Redis。
+// Redis 出错/未配置时自动降级到 MySQL；两边都没有(或 token 已过期)则视为未登录。
+void CloudiskServer::checkToken(const string &username, const string &token,
+                                SeriesWork *series, std::function<void(bool)> done)
+{
+    if(username.empty() || token.empty()) {
+        done(false);
+        return;
+    }
+
+    Cache::instance().get(Cache::tokenKey(token), series, [=](bool ok, const string &cachedUser) {
+        if(ok && !cachedUser.empty()) {
+            // 缓存命中：直接比对用户名
+            done(cachedUser == username);
+            return;
+        }
+
+        // 缓存未命中(或 Redis 不可用) -> 回查 MySQL
+        string mysqlurl(Config::instance().get("mysql_url"));
+        auto *mysqlTask = WFTaskFactory::create_mysql_task(mysqlurl, 1,
+            [=](WFMySQLTask *mysqltask) {
+                if(mysqltask->get_state() != WFT_STATE_SUCCESS) {
+                    done(false);
+                    return;
+                }
+                auto *mysqlResp = mysqltask->get_resp();
+                if(mysqlResp->get_packet_type() == MYSQL_PACKET_ERROR) {
+                    done(false);
+                    return;
+                }
+                using namespace protocol;
+                MySQLResultCursor cursor(mysqlResp);
+                bool found = false;
+                if(cursor.get_cursor_status() == MYSQL_STATUS_GET_RESULT) {
+                    vector<vector<MySQLCell>> matrix;
+                    cursor.fetch_all(matrix);
+                    found = !matrix.empty() && !matrix[0].empty();
+                }
+
+                // 数据库里有记录，还要确认 token 没超过有效期(和 Redis TTL 一致)
+                bool expired = false;
+                if(found) {
+                    time_t issued = tokenIssueTime(token);
+                    time_t now = time(nullptr);
+                    expired = (issued <= 0) ||
+                              (now - issued > static_cast<time_t>(Cache::instance().tokenTtl()));
+                }
+
+                if(found && !expired) {
+                    // 回填缓存，后续请求直接命中；回填失败不影响本次结果
+                    Cache::instance().setex(Cache::tokenKey(token), username,
+                                            Cache::instance().tokenTtl(), series);
+                    done(true);
+                } else {
+                    done(false);
+                }
+            });
+
+        string sql("select user_name from cloudisk.tbl_user_token where user_name = '");
+        sql += username + "' and user_token = '" + token + "' limit 1";
+        mysqlTask->get_req()->set_query(sql);
+        series->push_back(mysqlTask);
+    });
 }
 
 
@@ -204,6 +287,10 @@ void CloudiskServer::loadUserLoginModule()
                         sql += username + "', '" + tokenStr + "')";
                         nextTask->get_req()->set_query(sql);
                         series->push_back(nextTask);
+
+                        //3.4 双写：把 token 写入 Redis 缓存(带过期时间)，后续请求先查缓存
+                        Cache::instance().setex(Cache::tokenKey(tokenStr), username,
+                                                Cache::instance().tokenTtl(), series);
                         
                     } else {
                         //登录失败的情况
@@ -228,66 +315,75 @@ void CloudiskServer::loadUserLoginModule()
 
 void CloudiskServer::loadUserInfoModule()
 {
-    _httpserver.GET("/user/info", [](const HttpReq *req, HttpResp * resp, SeriesWork * series){
+    _httpserver.GET("/user/info", [this](const HttpReq *req, HttpResp * resp, SeriesWork * series){
         //1. 解析请求
         string username = req->query("username");
         string tokenStr = req->query("token");
         cout << "username:" << username << endl;
         cout << "token:" << tokenStr << endl;
 
-        string mysqlurl(Config::instance().get("mysql_url"));
-        auto mysqlTask = WFTaskFactory::create_mysql_task(mysqlurl, 1, 
-        [=](WFMySQLTask * mysqltask){
-            //0. 对任务的状态进行检测
-            int state = mysqltask->get_state();
-            int error = mysqltask->get_error();
-            if(state != WFT_STATE_SUCCESS) {
-                printf("%s\n", WFGlobal::get_error_string(state, error));
-                resp->String("error");
+        //2. 校验登录态(先 Redis，未命中回查 MySQL)
+        checkToken(username, tokenStr, series, [=](bool authed){
+            if(!authed) {
+                resp->set_status(401);
+                resp->String("Not Login");
                 return;
             }
-            //1. 检测SQL语句是否存在语法错误
-            auto mysqlResp = mysqltask->get_resp();
-            if(mysqlResp->get_packet_type() == MYSQL_PACKET_ERROR) {
-                printf("ERROR %d: %s\n", mysqlResp->get_error_code(),
-                       mysqlResp->get_error_msg().c_str());
-                resp->String("error");
-                return;
-            }
-            using namespace protocol;
-            MySQLResultCursor cursor(mysqlResp);
-            if(cursor.get_cursor_status() == MYSQL_STATUS_GET_RESULT) {
-                //读操作,获取用户的注册时间
-                vector<vector<MySQLCell>> matrix;
-                cursor.fetch_all(matrix);
-                if(matrix.empty() || matrix[0].empty()) {
-                    //用户不存在, 查询结果为空
+
+            string mysqlurl(Config::instance().get("mysql_url"));
+            auto mysqlTask = WFTaskFactory::create_mysql_task(mysqlurl, 1, 
+            [=](WFMySQLTask * mysqltask){
+                //0. 对任务的状态进行检测
+                int state = mysqltask->get_state();
+                int error = mysqltask->get_error();
+                if(state != WFT_STATE_SUCCESS) {
+                    printf("%s\n", WFGlobal::get_error_string(state, error));
                     resp->String("error");
                     return;
                 }
-                string signupAt = matrix[0][0].as_string();
-                using Json = nlohmann::json;
-                Json msg;
-                Json data;
-                data["Username"] = username;
-                data["SignupAt"] = signupAt;
-                msg["data"] = data;
-                resp->String(msg.dump());
-            } else {
-                //没有读取到正确的信息
-                resp->String("error");
-            }
+                //1. 检测SQL语句是否存在语法错误
+                auto mysqlResp = mysqltask->get_resp();
+                if(mysqlResp->get_packet_type() == MYSQL_PACKET_ERROR) {
+                    printf("ERROR %d: %s\n", mysqlResp->get_error_code(),
+                           mysqlResp->get_error_msg().c_str());
+                    resp->String("error");
+                    return;
+                }
+                using namespace protocol;
+                MySQLResultCursor cursor(mysqlResp);
+                if(cursor.get_cursor_status() == MYSQL_STATUS_GET_RESULT) {
+                    //读操作,获取用户的注册时间
+                    vector<vector<MySQLCell>> matrix;
+                    cursor.fetch_all(matrix);
+                    if(matrix.empty() || matrix[0].empty()) {
+                        //用户不存在, 查询结果为空
+                        resp->String("error");
+                        return;
+                    }
+                    string signupAt = matrix[0][0].as_string();
+                    using Json = nlohmann::json;
+                    Json msg;
+                    Json data;
+                    data["Username"] = username;
+                    data["SignupAt"] = signupAt;
+                    msg["data"] = data;
+                    resp->String(msg.dump());
+                } else {
+                    //没有读取到正确的信息
+                    resp->String("error");
+                }
+            });
+            string sql("select signup_at from cloudisk.tbl_user where user_name = '");
+            sql += username + "'";
+            mysqlTask->get_req()->set_query(sql);
+            series->push_back(mysqlTask);
         });
-        string sql("select signup_at from cloudisk.tbl_user where user_name = '");
-        sql += username + "'";
-        mysqlTask->get_req()->set_query(sql);
-        series->push_back(mysqlTask);
     });    
 }
 
 void CloudiskServer::loadFileQueryModule()
 {
-    _httpserver.POST("/file/query", [](const HttpReq *req, HttpResp * resp, SeriesWork * series){
+    _httpserver.POST("/file/query", [this](const HttpReq *req, HttpResp * resp, SeriesWork * series){
         //1. 解析请求: 查询词
         string username = req->query("username");
         string tokenStr = req->query("token");
@@ -299,120 +395,138 @@ void CloudiskServer::loadFileQueryModule()
             limitCnt = "15";//没传limit时给默认值, 否则SQL会拼成 "limit " 造成语法错误
         }
 
-        string mysqlurl(Config::instance().get("mysql_url"));
-        auto mysqlTask = WFTaskFactory::create_mysql_task(mysqlurl, 1, 
-        [=](WFMySQLTask * mysqltask){
-            //0. 对任务的状态进行检测
-            int state = mysqltask->get_state();
-            int error = mysqltask->get_error();
-            if(state != WFT_STATE_SUCCESS) {
-                printf("%s\n", WFGlobal::get_error_string(state, error));
-                resp->String("error");
+        //3. 校验登录态(先 Redis，未命中回查 MySQL)
+        checkToken(username, tokenStr, series, [=](bool authed){
+            if(!authed) {
+                resp->set_status(401);
+                resp->String("Not Login");
                 return;
             }
-            //1. 检测SQL语句是否存在语法错误
-            auto mysqlResp = mysqltask->get_resp();
-            if(mysqlResp->get_packet_type() == MYSQL_PACKET_ERROR) {
-                printf("ERROR %d: %s\n", mysqlResp->get_error_code(),
-                       mysqlResp->get_error_msg().c_str());
-                resp->String("error");
-                return;
-            }
-            using namespace protocol;
-            MySQLResultCursor cursor(mysqlResp);
-            if(cursor.get_cursor_status() == MYSQL_STATUS_GET_RESULT) {
-                //读操作,获取用户的
-                vector<vector<MySQLCell>> matrix;
-                cursor.fetch_all(matrix);
-                using Json = nlohmann::json;
-                //初始化为数组: 没有文件时也要返回 "[]" 而不是 "null", 否则前端会当成错误
-                Json msgArr = Json::array();
-                for(size_t i = 0; i < matrix.size(); ++i) {
-                    Json row;
-                    row["FileHash"] = matrix[i][0].as_string();
-                    row["FileName"] = matrix[i][1].as_string();
-                    row["FileSize"] = matrix[i][2].as_ulonglong();
-                    row["UploadAt"] = matrix[i][3].as_datetime();
-                    row["LastUpdated"] = matrix[i][4].as_datetime();
-                    msgArr.push_back(row);//在数组中添加一个元素,使用push_back即可
+
+            string mysqlurl(Config::instance().get("mysql_url"));
+            auto mysqlTask = WFTaskFactory::create_mysql_task(mysqlurl, 1, 
+            [=](WFMySQLTask * mysqltask){
+                //0. 对任务的状态进行检测
+                int state = mysqltask->get_state();
+                int error = mysqltask->get_error();
+                if(state != WFT_STATE_SUCCESS) {
+                    printf("%s\n", WFGlobal::get_error_string(state, error));
+                    resp->String("error");
+                    return;
                 }
-                resp->String(msgArr.dump());
-            } else {
-                //没有读取到正确的信息
-                resp->String("error");
-            }
+                //1. 检测SQL语句是否存在语法错误
+                auto mysqlResp = mysqltask->get_resp();
+                if(mysqlResp->get_packet_type() == MYSQL_PACKET_ERROR) {
+                    printf("ERROR %d: %s\n", mysqlResp->get_error_code(),
+                           mysqlResp->get_error_msg().c_str());
+                    resp->String("error");
+                    return;
+                }
+                using namespace protocol;
+                MySQLResultCursor cursor(mysqlResp);
+                if(cursor.get_cursor_status() == MYSQL_STATUS_GET_RESULT) {
+                    //读操作,获取用户的
+                    vector<vector<MySQLCell>> matrix;
+                    cursor.fetch_all(matrix);
+                    using Json = nlohmann::json;
+                    //初始化为数组: 没有文件时也要返回 "[]" 而不是 "null", 否则前端会当成错误
+                    Json msgArr = Json::array();
+                    for(size_t i = 0; i < matrix.size(); ++i) {
+                        Json row;
+                        row["FileHash"] = matrix[i][0].as_string();
+                        row["FileName"] = matrix[i][1].as_string();
+                        row["FileSize"] = matrix[i][2].as_ulonglong();
+                        row["UploadAt"] = matrix[i][3].as_datetime();
+                        row["LastUpdated"] = matrix[i][4].as_datetime();
+                        msgArr.push_back(row);//在数组中添加一个元素,使用push_back即可
+                    }
+                    resp->String(msgArr.dump());
+                } else {
+                    //没有读取到正确的信息
+                    resp->String("error");
+                }
+            });
+            string sql("select file_sha1, file_name, file_size, upload_at, last_update from cloudisk.tbl_user_file where user_name = '");
+            sql += username + "' limit " + limitCnt;
+            cout << "\nsql:\n"  << sql << endl;
+            mysqlTask->get_req()->set_query(sql);
+            series->push_back(mysqlTask);
         });
-        string sql("select file_sha1, file_name, file_size, upload_at, last_update from cloudisk.tbl_user_file where user_name = '");
-        sql += username + "' limit " + limitCnt;
-        cout << "\nsql:\n"  << sql << endl;
-        mysqlTask->get_req()->set_query(sql);
-        series->push_back(mysqlTask);
     });    
 }
 
 void CloudiskServer::loadFileUploadModule()
 {
     _httpserver.POST("/file/upload", 
-    [](const HttpReq *req, HttpResp * resp, SeriesWork * series){
+    [this](const HttpReq *req, HttpResp * resp, SeriesWork * series){
         //1. 解析请求
         string username = req->query("username");
         string tokenStr = req->query("token");
         cout << "username:" << username << endl;
         cout << "token:" << tokenStr << endl;
-        //2. 对token进行验证
-        //3. 解析请求：消息体
-        if(req->content_type() == MULTIPART_FORM_DATA) {
-            auto & form = req->form();
-            auto it = form.find("file");
-            if(it == form.end() || it->second.first.empty()) {
-                //请求体里没有 file 字段, 直接返回失败, 避免用空文件名去 open("tmp/")
-                resp->String("Upload Failed");
+
+        //2. 校验登录态(先 Redis，未命中回查 MySQL)，通过后才允许落盘
+        checkToken(username, tokenStr, series, [=](bool authed){
+            if(!authed) {
+                resp->set_status(401);
+                resp->String("Not Login");
                 return;
             }
-            string filename = it->second.first;
-            string content = it->second.second;
-            //4. 将数据写入服务器本地(目录从配置文件 upload_dir 读取)
-            string uploadDir(Config::instance().get("upload_dir", "tmp"));
-            mkdir(uploadDir.c_str(), 0755);
-            string filepath = uploadDir + "/" + filename;
-            //O_TRUNC: 同名文件重复上传时截断旧内容, 否则残留旧字节会影响文件大小与SHA1
-            int fd = open(filepath.c_str(), O_CREAT|O_RDWR|O_TRUNC, 0664);
-            if(fd < 0) {
-                perror("open");
-                resp->String("Upload Failed");
-                return;
-            }
-            //write可能只写一部分, 必须循环写直到写完
-            size_t written = 0;
-            while(written < content.size()) {
-                ssize_t ret = write(fd, content.data() + written, content.size() - written);
-                if(ret <= 0) {
-                    perror("write");
-                    close(fd);
+
+            //3. 解析请求：消息体
+            if(req->content_type() == MULTIPART_FORM_DATA) {
+                auto & form = req->form();
+                auto it = form.find("file");
+                if(it == form.end() || it->second.first.empty()) {
+                    //请求体里没有 file 字段, 直接返回失败, 避免用空文件名去 open("tmp/")
                     resp->String("Upload Failed");
                     return;
                 }
-                written += static_cast<size_t>(ret);
-            }
-            close(fd);
-            resp->String("upload Success");
+                string filename = it->second.first;
+                string content = it->second.second;
+                //4. 将数据写入服务器本地(目录从配置文件 upload_dir 读取)
+                string uploadDir(Config::instance().get("upload_dir", "tmp"));
+                mkdir(uploadDir.c_str(), 0755);
+                string filepath = uploadDir + "/" + filename;
+                //O_TRUNC: 同名文件重复上传时截断旧内容, 否则残留旧字节会影响文件大小与SHA1
+                int fd = open(filepath.c_str(), O_CREAT|O_RDWR|O_TRUNC, 0664);
+                if(fd < 0) {
+                    perror("open");
+                    resp->String("Upload Failed");
+                    return;
+                }
+                //write可能只写一部分, 必须循环写直到写完
+                size_t written = 0;
+                while(written < content.size()) {
+                    ssize_t ret = write(fd, content.data() + written, content.size() - written);
+                    if(ret <= 0) {
+                        perror("write");
+                        close(fd);
+                        resp->String("Upload Failed");
+                        return;
+                    }
+                    written += static_cast<size_t>(ret);
+                }
+                close(fd);
+                resp->String("upload Success");
 
-            //5. 生成SHA1值
-            Hash hash(filepath);
-            string filehash = hash.sha1();
-            cout << "filehash:" << filehash << endl;
-            //6.将文件相关信息写入数据库MySQL中
-            string mysqlurl(Config::instance().get("mysql_url"));
-            auto mysqlTask = WFTaskFactory::create_mysql_task(mysqlurl, 1, nullptr);
-            string sql("INSERT INTO cloudisk.tbl_user_file(user_name,file_sha1,file_size,file_name)VALUES('");
-            sql += username + "','" + filehash + "', " + std::to_string(content.size()) + ",'" + filename + "')";
-            cout << "\nsql:\n" << sql << endl;
-            mysqlTask->get_req()->set_query(sql);
-            series->push_back(mysqlTask);
-        } else {
-            //不是multipart/form-data的请求也要回应, 否则请求会一直挂起
-            resp->String("Upload Failed");
-        }
+                //5. 生成SHA1值
+                Hash hash(filepath);
+                string filehash = hash.sha1();
+                cout << "filehash:" << filehash << endl;
+                //6.将文件相关信息写入数据库MySQL中
+                string mysqlurl(Config::instance().get("mysql_url"));
+                auto mysqlTask = WFTaskFactory::create_mysql_task(mysqlurl, 1, nullptr);
+                string sql("INSERT INTO cloudisk.tbl_user_file(user_name,file_sha1,file_size,file_name)VALUES('");
+                sql += username + "','" + filehash + "', " + std::to_string(content.size()) + ",'" + filename + "')";
+                cout << "\nsql:\n" << sql << endl;
+                mysqlTask->get_req()->set_query(sql);
+                series->push_back(mysqlTask);
+            } else {
+                //不是multipart/form-data的请求也要回应, 否则请求会一直挂起
+                resp->String("Upload Failed");
+            }
+        });
     });    
 }
 

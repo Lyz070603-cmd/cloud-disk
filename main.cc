@@ -1,5 +1,6 @@
 #include "CloudiskServer.h"
 #include "Config.h"
+#include "Cache.h"
 
 #include <cstring>
 #include <iostream>
@@ -35,6 +36,12 @@ int main(int argc, char *argv[])
     }
 
     std::cout << "配置文件: " << Config::instance().path() << std::endl;
+
+    // 初始化 Redis 缓存(失败不影响服务：每个请求都会自动降级到 MySQL)
+    Cache::instance().init();
+    std::cout << "Redis 缓存: " << (Cache::instance().enabled() ? "启用" : "关闭")
+              << " (" << Cache::instance().url() << ", token 有效期 "
+              << Cache::instance().tokenTtl() << "s)" << std::endl;
 
     CloudiskServer cloudiskServer(1);
     cloudiskServer.loadModules();

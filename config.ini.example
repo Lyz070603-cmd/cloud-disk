@@ -16,3 +16,13 @@ upload_dir = tmp
 
 # 下载服务器地址(nginx 那台)，不要以 / 结尾
 download_base_url = http://127.0.0.1:8080
+
+# ===== Redis 缓存 =====
+# 是否启用缓存(1 启用 / 0 关闭)。关闭或 Redis 连不上时会自动直查 MySQL
+cache_enable = 1
+
+# Redis 地址
+redis_url = redis://127.0.0.1:6379
+
+# 登录 token 在 Redis 里的有效期(秒)
+token_ttl = 1800
